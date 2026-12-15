@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.idea/
+.vscode/
+Svyazano.py
+dist/
+build/
+Svyazano-*.html

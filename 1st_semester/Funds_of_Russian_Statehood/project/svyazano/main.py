@@ -101,10 +101,13 @@ class Handler(BaseHTTPRequestHandler):
             g = self.server.game
             if path == "/":
                 return self.reply(render(g, self.server.ticket))
+            if path == "/save" and g.phase not in ("home", "setup"):
+                return self.reply(g.save(), "application/json;charset=utf-8",
+                                  filename=f"Svyazano2-{g.seed}-r{len(g.played)}.json")
             if path == "/report":
                 if g.phase != "final":
                     return self.redirect()
-                return self.reply(offline_report(g), filename=f"Svyazano-{g.seed}.html")
+                return self.reply(offline_report(g), filename=f"Svyazano2-{g.seed}.html")
         self.send_error(404)
 
     def do_POST(self):
@@ -116,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size < 8192:
                 return self.send_error(400)
             params = parse_qs(self.rfile.read(size).decode("utf-8"), keep_blank_values=True,
-                              max_num_fields=20)
+                              max_num_fields=32)
             data = {k: v[0] for k, v in params.items()}
         except (ValueError, UnicodeError):
             return self.send_error(400)
@@ -152,7 +155,7 @@ def main():
     except (OSError, OverflowError) as err:
         parser.error(f"Не удалось открыть локальный порт. Попробуйте без --port. {err}")
     with server:
-        print("SVYAZANO 1.0   " + server.url + "/", flush=True)
+        print("SVYAZANO 2.0   " + server.url + "/", flush=True)
         print("Keep this window open while playing. Press Ctrl+C to stop.", flush=True)
         if not options.no_browser:
             threading.Timer(0.3, webbrowser.open, args=(server.url + "/",)).start()

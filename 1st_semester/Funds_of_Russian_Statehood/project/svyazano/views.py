@@ -1,10 +1,14 @@
-"""Вёрстка игровой доски и автономного отчёта. Все расчёты выполняет engine."""
+"""Русский интерфейс партии и автономный отчёт с раскрываемыми подробностями."""
 from html import escape as esc
 
-from content import (ACTIONS, BRIEFS, DOCUMENTS, EXCHANGE, FIELDS, GOALS, LAYERS,
-                     PLACES, QUESTIONS, RESEARCH, STAGES, STATS)
-from engine import (SIZE, TARGET, PRIMARY_CAP, SECONDARY_CAP, compare, current,
-                    outcome, support, surprise)
+from content import ACTIONS, DOCUMENTS, EXCHANGE, FIELDS, GOALS, PLACES, RESEARCH, STATS
+from program import (BLOCKS, BLOCK_STARTS, FORK, TOTAL, TOPICS, SCIENCE, MISSIONS,
+                     PAPER_TOPICS, period, stage_name)
+from engine import (TARGET, SIZE, RATE, PRIMARY_CAP, SECONDARY_CAP, REQUIRED_GAIN,
+                    credits, current, outcome, compare, mission, tasks, surprise, support,
+                    Move, simulate)
+from dataclasses import replace
+
 
 PATHS = {
     "arrow": "M4 12h16m-7-7 7 7-7 7",
@@ -30,12 +34,9 @@ PATHS = {
 }
 
 LOGO = """<svg class="logo" viewBox="0 0 64 44" aria-hidden="true">
-<path d="M9 33Q31 -20 55 31Q25 48 9 33Z" fill="none" stroke="#1b282a" stroke-width="4"/>
-<circle cx="10" cy="31" r="9" fill="#2045b5"/><circle cx="32" cy="9" r="9" fill="#00806a"/>
-<circle cx="54" cy="31" r="9" fill="#de4a25"/></svg>"""
-NOTE = "Учебная модель. Все баллы и результаты условны. Они не предсказывают трудоустройство."
-
-
+<path d="M9 33Q31 -20 55 31Q25 48 9 33Z" fill="none" stroke="#323136" stroke-width="4"/>
+<circle cx="10" cy="31" r="9" fill="#723cbd"/><circle cx="32" cy="9" r="9" fill="#4d9a64"/>
+<circle cx="54" cy="31" r="9" fill="#77767e"/></svg>"""
 def icon(name, size=20):
     d = PATHS[str(name)]
     return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" '
@@ -52,53 +53,18 @@ def pop(which, label, symbol, style="text"):
     return f'<button type="button" class="btn {style}" data-modal="{which}">{icon(symbol)}{label}</button>'
 
 
-def title(kicker, heading, desc=""):
-    lead = f'<p class="lead">{desc}</p>' if desc else ""
-    return f'<section class="title"><div class="eyebrow">{kicker}</div><h1>{heading}</h1>{lead}</section>'
+
+NOTE = "Результаты описывают учебный сценарий. По ним нельзя предсказывать карьеру или сравнивать качество образования в странах."
+GOAL_TITLES = [g.title for g in GOALS]
+STAT_ORDER = (0, 1, 2)
 
 
-def sources():
-    def links(docs):
-        return "".join(f'<li><a href="{esc(url)}" target="_blank" rel="noopener noreferrer">'
-                       f'{esc(name)} {icon("export", 16)}</a><p>{esc(note)}</p></li>' for name, note, url in docs)
-    return f"""
-    <section class="prose">
-    <h3>Как связаны страна и результат</h3>
-    <p>Меняется содержание подготовки во втором раунде и вид поддержки в третьем.
-    У каждой локации одинаковый максимум дополнительных баллов. Школьное окружение
-    задаётся для места за столом, спрос при выпуске зависит от направления и кода партии.</p>
-    <p>Для каждой локации взят один пример программы. В действительности круг участников и условия различаются.
-    Школьные ситуации, подготовка, спрос, события, награды и порог победы придуманы для игры.
-    Ни один коэффициент не получен из опроса.</p>
-    <h3>Программы и документы</h3><ol>{links(DOCUMENTS)}</ol>
-    <h3>Исследования</h3><ol>{links(RESEARCH)}</ol>
-    <p>Внешние ссылки открываются отдельно. Для самой партии интернет не нужен.</p></section>"""
-
-
-def instructions():
-    return """
-    <div class="prose">
-    <h3>Игра на одном устройстве</h3>
-    <p>У каждого своя группа из 12 человек. Настройте её и попробуйте вместе довести
-    до цели хотя бы 9 человек в каждой группе. Перед каждым из четырёх раундов обсудите условия.
-    Затем по очереди выберите действие и адресата Нити, скрывая экран от остальных.</p>
-    <h3>Два решения за ход</h3>
-    <p>Занятие даёт 2 знания, проект даёт 2 опыта, обмен даёт 2 связи.
-    Ваша Нить добавляет другой группе 1 единицу того же ресурса за счёт игры.
-    Нити двух групп складываются. Показанный на карточке бонус вы получаете при совпадении действия.</p>
-    <p>Если хотя бы две группы выбрали «Обмен» в одном раунде, со следующего раунда
-    любой «Обмен» даёт ещё 1 знание до конца игры.</p>
-    <h3>Что зависит от случая</h3>
-    <p>После закрытия трёх ходов открывается общая карта. Для каждого из трёх действий
-    есть карта +1 и карта −1. Эффект относится только к выбравшим это действие.
-    Переданные Нити от события не меняются. Тот же код партии воспроизводит те же карты.</p>
-    <h3>Как читать результат</h3>
-    <p>У каждой цели два ресурса. Засчитывается до 7 единиц главного и до 5 второго.
-    Их сумма равна числу выпускников на выбранном пути. Каждая единица третьего ресурса
-    помогает одному из оставшихся найти смежную работу. Остальные продолжают поиск.</p>
-    <p>Например, для работы в компании 6 опыта и 4 знания дают 10 из 12.
-    Если есть 1 связь, ещё один найдёт смежную работу и один останется в поиске.</p>
-    </div>"""
+def more(label, body, title="", kind=""):
+    """Родной details работает и в скачанном отчёте без скриптов."""
+    text = f"<b>{title}</b>" if title else ""
+    return (f'<details class="more {kind}"><summary title="{esc(label)}" aria-label="{esc(label)}">'
+            f'{text}<span class="dots" aria-hidden="true">...</span></summary>'
+            f'<div class="extra">{body}</div></details>')
 
 
 def modal(key, label, body):
@@ -107,57 +73,123 @@ def modal(key, label, body):
     </div><div class="modal-body">{body}</div></dialog>"""
 
 
+def instructions():
+    return """
+    <div class="prose">
+    <h3>Цель на троих</h3>
+    <p>У каждого своя группа из 12 человек. Для общей победы в каждой группе хотя бы
+    девять выпускников должны выйти на выбранный путь.</p>
+    <h3>17 раундов</h3>
+    <p>Два школьных этапа, восемь семестров бакалавриата и четыре магистратуры.
+    Затем каждая группа уточняет свой выбор и проходит три этапа работы или науки.
+    Накопленные ресурсы сохраняются. План можно поменять даже с работы на PhD.</p>
+    <h3>Два решения за ход</h3>
+    <p>Сначала обсудите условия. Потом по очереди выберите действие и адресата Нити, скрывая экран от остальных.
+    Занятие даёт 2 знания, проект даёт 2 опыта, обмен даёт 2 связи. На карточке уже учтена поддержка.
+    Нить добавляет другой группе 1 единицу того же ресурса за счёт игры. Две Нити складываются.</p>
+    <p>Если две группы или все три выбрали «Обмен» в одном раунде,
+    со следующего раунда каждый «Обмен» даёт ещё 1 знание до конца игры.</p>
+    <h3>Перерыв</h3>
+    <p>Откройте меню «…» и сохраните партию. В файл попадут все завершённые раунды.
+    Чтобы продолжить, выберите «Загрузить партию» в меню на главном экране.
+    Если прервать раунд, трое игроков сделают этот ход заново.</p>
+    <h3>Общее событие</h3>
+    <p>Когда все выбрали, откройте результат. Колода содержит по две карты на действие,
+    с прибавкой или потерей 1 балла. Меняется только основной ресурс этого действия. Нити сохраняются.
+    Все начисления можно раскрыть под кнопкой «…».</p>
+    <h3>Как читать счёт</h3>
+    <p>Каждые 6 баллов главного ресурса дают одно место на пути, максимум 5 мест.
+    Второй ресурс даёт до 4 мест по тому же правилу.
+    В каждом из трёх последних раундов нужно получить минимум 2 единицы указанного ресурса за этот ход.
+    Учитываются помощь и событие. Выполненная задача даёт ещё одно место.</p>
+    <p>Например, для работы в компании 24 опыта и 18 знаний дают 4 + 3 места. Две выполненные задачи
+    доведут результат до 9. Каждые 6 баллов третьего ресурса помогают ещё одному оставшемуся
+    выпускнику найти смежную работу. Остальные продолжают поиск.</p>
+    <h3>Наука</h3>
+    <p>У научной группы появляются тема работы, заявка на PhD, статья и защита.
+    Выполнение всех трёх задач означает успешную защиту проекта группы в игре.
+    Число выпускников на научном пути включает тех, кто продолжает исследования, и не равно числу полученных степеней.</p>
+    </div>"""
+
+
+def sources():
+    def links(docs):
+        return "".join(f'<li><a href="{esc(url)}" target="_blank" rel="noopener noreferrer">'
+                       f'{esc(name)} {icon("export", 15)}</a><p>{esc(note)}</p></li>' for name,note,url in docs)
+    return f"""<div class="prose"><p>{NOTE}</p>
+    <p>Выбранная локация меняет подготовку при поступлении и три предложения поддержки.
+    Для каждой локации выбран один пример. Календарь, баллы, действия и события условны.
+    Продолжительность ступеней и порядок защиты в реальности могут различаться.</p>
+    <h3>Образовательные программы</h3><ol>{links(DOCUMENTS)}</ol>
+    <h3>Исследования и классификации</h3><ol>{links(RESEARCH)}</ol></div>"""
+
+
 def shell(body, game, ticket, error=""):
     active = game.phase != "home"
-    tools = pop("help", "Как играть", "guide") + pop("refs", "Источники", "source")
-    if active:
-        tools += pop("exit", "В меню", "close")
-    else:
-        tools += pop("stop", "Выход", "close")
     token = f'<input type="hidden" name="ticket" value="{ticket}">'
-    exit_box = modal("exit", "Вернуться в меню?", f"""
-        <p>Текущая партия завершится. В финале можно сохранить её отчёт.</p>
-        <form action="/play" method="post" class="bar">{token}
-        <button type="button" class="btn outline" data-close>Остаться</button>
-        {btn("home", "В меню", "primary", None)}</form>""") if active else modal(
-            "stop", "Закрыть игру?", f"""<p>Для новой партии потребуется снова запустить программу.</p>
-            <form action="/play" method="post" class="bar">{token}
-            <button type="button" class="btn outline" data-close>Остаться</button>
-            {btn("stop", "Закрыть игру", "primary", None)}</form>""")
-    help_box = modal("help", "Памятка игрока", f"""
-        <div class="bar help-links"><a href="/assets/guide.png" target="_blank" rel="noopener">Увеличить {icon("export", 16)}</a>
-        <a href="/assets/guide.png" download="Svyazano-guide.png">Скачать PNG {icon("download",16)}</a></div>
-        <details><summary>Читать правила текстом</summary>{instructions()}</details>
-        <img src="/assets/guide.png" alt="Памятка для троих. Полный текст доступен выше." class="poster" loading="lazy">""")
+    cmd, label = ("home","В главное меню") if active else ("stop","Закрыть игру")
+    question = "Прервать партию?" if active else "Закрыть игру?"
+    note = ("Текущая партия завершится. Перед выходом можно сохранить завершённые раунды в меню."
+            if active else "Чтобы сыграть снова, запустите программу.")
+    confirm = modal("exit",question,f'<p>{note}</p><form action="/play" method="post" class="bar">{token}'
+                    f'<button type="button" class="btn outline" data-close>Остаться</button>{btn(cmd,label)}</form>')
+    guide = modal("help","Памятка игрока",f"""
+        <div class="links"><a href="/assets/guide.png" target="_blank" rel="noopener">Увеличить {icon("export", 16)}</a>
+        <a href="/assets/guide.png" download="Svyazano2-guide.png">Скачать PNG {icon("download",16)}</a></div>
+        {more("Правила в текстовом виде", instructions(), "Правила текстом", "wide")}
+        <img src="/assets/guide.png" alt="Правила игры. Текстовая версия доступна выше." class="poster" loading="lazy">""")
+    code = f'<div class="sub">Код партии · {game.seed}</div>' if active else ""
+    save_link = ""
+    if not active:
+        save_link = f"""<form method="post" action="/play" id="resume">{token}
+            <input type="hidden" name="cmd" value="resume"><input type="hidden" name="saved">
+            <input type="file" id="saved-file" accept=".json,application/json" hidden>
+            <button type="button" class="btn text" id="choose-file">{icon("source")}Загрузить партию</button>
+            <span id="file-error" role="alert"></span></form>"""
+    elif game.phase != "setup":
+        save_link = f"""<a class="btn text" href="/save" download>{icon("save")}Сохранить партию · {len(game.played)} / {TOTAL}</a>"""
+        if game.pending:
+            save_link += '<span class="sub">Сохраняются только завершённые раунды. Текущий ход потребуется повторить.</span>'
+    menu = modal("menu","СВЯЗАНО 2.0",f"""{code}<div class="menu-list">
+        {pop("help","Как играть","guide")}
+        {save_link}
+        {pop("refs","Научная основа","source")}
+        <a class="btn text" href="/example" target="_blank" rel="noopener">{icon("export")}Пробный ход и пример партии</a>
+        {pop("exit", label, "close")}</div><p class="sub">{NOTE}</p>""")
     err = f'<p role="alert" class="error">{esc(error)}</p>' if error else ""
-    code = f'Код партии &nbsp; <b>{game.seed}</b>' if game.phase not in ("home", "setup") else "Версия 1.0"
+    top = ""
+    if game.phase not in ("home", "setup"):
+        top = ("Демо · " if game.demo else "") + ("Финал" if game.phase == "final" else
+               "Выбор пути" if game.phase == "fork" else f"Раунд {len(game.played)+1} / {TOTAL}")
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#fcf6e8"><meta name="referrer" content="no-referrer">
-    <title>СВЯЗАНО · Игра для троих</title>
-    <link rel="stylesheet" href="/assets/game.css"><script defer src="/assets/game.js"></script></head>
-    <body><div class="wrap"><header><div class="brand">{LOGO}СВЯЗАНО</div>
-    <nav>{tools}</nav></header><main>{err}
-    <form method="post" action="/play" id="board" autocomplete="off">{token}{body}</form></main>
-    <footer><span>{NOTE}</span><span>{code}</span></footer></div>
-    {help_box}{modal("refs","На чём основана игра",sources())}{exit_box}</body></html>"""
+    <meta name="theme-color" content="#f5f5f7"><meta name="referrer" content="no-referrer">
+    <title>СВЯЗАНО · 2.0</title><link rel="stylesheet" href="/assets/game.css">
+    <script defer src="/assets/game.js"></script></head><body>
+    <div class="wrap"><header><div class="brand">{LOGO}СВЯЗАНО</div>
+    <div class="top-tools"><b>{top}</b><button type="button" class="dots" data-modal="menu"
+    aria-label="Меню, правила и источники" title="Меню, правила и источники">...</button></div></header>
+    <main>{err}<form method="post" action="/play" id="board" autocomplete="off">{token}{body}</form></main></div>
+    {menu}{guide}{modal("refs","Научная основа",sources())}{confirm}</body></html>"""
+
+
+def heading(upper, title):
+    return f'<div class="heading"><div class="kicker">{upper}</div><h1>{title}</h1></div>'
 
 
 def home(game):
-    return f"""
-    <section class="cover">
-    <div class="pitch">
-    <div class="eyebrow">Игра о выборе профессии</div>
-    <h1>СВЯЗАНО</h1>
-    <p>Три группы проходят путь от школы до первой работы. Сможете помочь друг другу, когда возможности у всех разные?</p>
-    <div class="meta"><span>{icon("people")}3 игрока</span><span>{icon("again")}4 раунда</span><span>{icon("clock")}20–30 минут</span></div>
-    <div class="bar">{btn("setup","Начать игру")}{pop("help","Как играть","guide","outline")}</div>
-    <a class="example" href="/example" target="_blank" rel="noopener">Посмотреть пример партии {icon("export",16)}</a></div>
-    <img class="cover-art" src="/assets/table.png" alt="Три студента за одним столом делятся идеями."></section>
-    <section class="banner"><strong>9 из 12</strong><span>Вместе вы побеждаете, если в каждой группе хотя бы девять выпускников достигнут выбранной цели.</span></section>"""
+    return f"""<section class="cover">
+        <div class="pitch"><div class="kicker">Игра о выборе профессии</div>
+        <h1>Связано</h1>
+        <div class="meta"><span>{icon("people")}3 игрока</span><span>{icon("again")}17 раундов</span></div>
+        <div class="bar">{btn("setup","Начать игру")}{pop("help","Как играть","guide","outline")}</div>
+        <div class="demo-link">{btn("demo","Демо · 3 последних раунда","text","arrow")}</div></div>
+        <img class="art" src="/assets/table.png" alt="Три студента обмениваются идеями за общим столом."></section>
+        <div class="route"><span>Школа</span>{icon("arrow")}<span>Бакалавриат</span>{icon("arrow")}
+        <span>Магистратура</span>{icon("arrow")}<span>Работа / PhD</span></div>"""
 
 
-def badge(i, size=22):
+def badge(i, size=21):
     return f'<span class="badge t{i}">{icon(f"team{i}",size)}</span>'
 
 
@@ -166,340 +198,399 @@ def nameplate(i, g):
     <p>{PLACES[g.place]} · {FIELDS[g.field].title}</p></div></div>"""
 
 
-def drop(label, key, values, selected):
+def drop(label, key, values, selected, attrs=""):
     options = "".join(f'<option value="{i}"{" selected" if i == selected else ""}>{esc(v)}</option>'
-                      for i, v in enumerate(values))
-    return f'<label class="control">{label}<select name="{key}">{options}</select></label>'
+                      for i,v in enumerate(values))
+    return f'<label class="control">{label}<select name="{key}" {attrs}>{options}</select></label>'
 
 
-def goal_chips(goal):
-    return (f'<span class="chip s{goal.primary}">{STATS[goal.primary]} до {PRIMARY_CAP}</span>'
-            f'<span class="chip s{goal.secondary}">{STATS[goal.secondary]} до {SECONDARY_CAP}</span>')
+def chip(k, value):
+    return f'<span class="chip s{k}">{icon(k,16)}{STATS[k]} <b>{value}</b></span>'
+
+
+def stats_line(values):
+    return '<div class="chips">' + "".join(chip(k,values[k]) for k in STAT_ORDER) + '</div>'
+
+
+def goal_options(selected, field=None):
+    rows = []
+    for k, goal in enumerate(GOALS):
+        desc = goal.note
+        if field is not None:
+            desc += " " + ("Тема работы — «"+PAPER_TOPICS[field]+"»." if k == SCIENCE else
+                           "Пример — "+FIELDS[field].jobs[k].lower()+".")
+        rows.append(f"""<div class="goal-info" data-goal="{k}"{"" if selected==k else " hidden"}>
+            <div class="chips">{chip(goal.primary,30)}{chip(goal.secondary,24)}</div>
+            {more("Описание цели",f'<p>{desc}</p><p>Показаны целевые значения двух ресурсов. Каждые 6 баллов дают одно место. Сверх цели баллы сохраняются на случай смены пути.</p>')}</div>""")
+    return "".join(rows)
 
 
 def setup(game):
     cards = []
     for i, g in enumerate(game.groups):
-        notes = "".join(f'<div class="preview" data-goal="{n}"{"" if n==g.goal else " hidden"}>'
-                        f'<div class="chips">{goal_chips(v)}</div><p>{v.note}</p></div>'
-                        for n, v in enumerate(GOALS))
-        cards.append(f"""
-        <section class="panel t{i} config">
-        <div class="line">{badge(i)}<strong>Игрок {i+1}</strong></div>
-        <label class="control">Название группы<input name="name{i}" maxlength="18" required value="{esc(g.name)}"></label>
-        {drop("Локация",f"place{i}",PLACES,g.place)}
-        {drop("Направление",f"field{i}",[f.title for f in FIELDS],g.field)}
-        {drop("Карьерная цель",f"goal{i}",[v.title for v in GOALS],g.goal)}
-        {notes}</section>""")
-    return title("Подготовка", "Соберите три группы",
-                 "У каждого по 12 человек. Выберите цель и запомните два нужных ресурса. Для победы каждой группе нужно набрать минимум 9 из 12.") + f"""
-        <div class="cols">{"".join(cards)}</div>
-        <div class="setup-end"><div class="seed"><label for="seed">Код партии</label>
+        cards.append(f"""<section class="panel t{i} config">
+            <div class="player-title">{badge(i)}Игрок {i+1}</div>
+            <label class="control">Группа<input name="name{i}" maxlength="18" required value="{esc(g.name)}"></label>
+            {drop("Локация",f"place{i}",PLACES,g.place)}
+            {drop("Направление",f"field{i}",[f.title for f in FIELDS],g.field)}
+            {drop("План после учёбы",f"goal{i}",GOAL_TITLES,g.goal,"data-target")}
+            {goal_options(g.goal)}</section>""")
+    key = f"""<div class="seed"><label for="seed">Код партии</label>
         <input id="seed" name="seed" type="text" inputmode="numeric" pattern="[0-9]{{1,8}}" value="{game.seed}" maxlength="8" required>
-        <button type="button" class="btn text" id="shuffle">{icon("again",17)} Сменить</button>
-        <p>Одинаковый код повторяет события. Группы могут выбрать одну локацию.</p></div>
-        {btn("start","К первому раунду")}</div>"""
+        <button type="button" class="btn outline" id="shuffle">{icon("again",17)} Сменить</button></div>
+        <p>При одинаковом коде повторятся случайные события. Группы могут выбрать одну локацию.
+        Стартовый план можно поменять после магистратуры.</p>"""
+    return heading("Цель · 9 из 12 в каждой группе","Соберите группы") + f"""
+        <div class="cols">{"".join(cards)}</div>{more("Код партии и правила настройки",key,"Код партии","wide")}
+        <div class="bar end">{btn("start","К первому раунду")}</div>"""
 
 
 def track(r):
-    labels = []
-    for k, stage in enumerate(STAGES):
-        state = "now" if r == k else "past" if k < r else ""
-        number = icon("check",16) if k < r else str(k+1)
-        here = ' aria-current="step"' if k == r else ""
-        labels.append(f'<li class="{state}"{here}><i>{number}</i><span>{stage}</span></li>')
-    return f'<ol class="track">{"".join(labels)}</ol>'
+    pieces = []
+    for (title, count), start in zip(BLOCKS, BLOCK_STARTS):
+        ticks = "".join('<i class="' + ("past" if k < r else "now" if k == r else "") + '"></i>'
+                        for k in range(start, start + count))
+        tone = "active" if start <= r < start + count else ""
+        pieces.append(f'<div class="{tone}"><b>{title}</b><div>{ticks}</div></div>')
+    return '<div class="track" aria-hidden="true">' + "".join(pieces) + '</div>'
 
 
-def stats_line(values, before=None):
-    chips = []
-    for s, value in enumerate(values):
-        extra = ""
-        if before is not None and value != before[s]:
-            extra = f'<small>+{value-before[s]}</small>'
-        chips.append(f'<span class="chip s{s}">{STATS[s]} <b>{value}</b>{extra}</span>')
-    return f'<div class="chips">{"".join(chips)}</div>'
+def delta(row):
+    return tuple(a - b for a,b in zip(row.after.stats, row.before.stats))
 
 
-def progress(g, stats, compact=False):
+def gain_line(row):
+    return '<div class="chips">' + "".join(chip(k, f"{v:+d}") for k,v in enumerate(delta(row)) if v) + '</div>'
+
+
+def audit(game, hist, r):
+    stage, rows = hist[r], []
+    event = surprise(r, game.seed)
+    for i, g in enumerate(game.groups):
+        row = stage.rows[i]
+        a = row.move.action
+        ledger = "".join(f'<li>{esc(e.reason)} <b>{STATS[e.stat]} {e.amount:+d}</b></li>' for e in row.entries)
+        m = mission(g, r)
+        result = ""
+        if m:
+            label = m.done if row.after.milestones[-1] else m.waiting
+            result = f'<p><b>{label}.</b> {STATS[m.focus]} {delta(row)[m.focus]:+d} за ход при цели +{REQUIRED_GAIN}.</p>'
+        _, offer = support(g, i, r, game.seed)
+        info = f'<p>{offer.title}. {offer.story} Бонус для действия «{ACTIONS[offer.action]}» равен +{offer.amount}.</p>'
+        rows.append(f"""<section class="log-row"><h3>{esc(g.name)}</h3>
+            <p>{tasks(g,r)[a]} · Нить → {esc(game.groups[row.move.to].name)}</p>
+            <ul class="ledger">{ledger}</ul>{result}
+            {stats_line(row.after.stats)}{info}</section>""")
+    club = ("С этого момента открыт Клуб обмена." if stage.club_open and not stage.club_before
+            else "Клуб обмена уже открыт." if stage.club_open else "Клуб обмена закрыт.")
+    return f"""<p><b>{event.text}.</b> {ACTIONS[event.action]} · {STATS[event.action]} {event.change:+d}. {club}</p>
+        <div class="cols audit">{"".join(rows)}</div>"""
+
+
+def last_result(game, hist):
+    if not hist:
+        return ""
+    r = len(hist) - 1
+    event, stage = surprise(r,game.seed), hist[r]
+    club = '<strong class="ok">Клуб открыт</strong>' if stage.club_open and not stage.club_before else ""
+    lines = []
+    for i, row in enumerate(stage.rows):
+        m = mission(game.groups[i], r)
+        result = ""
+        if m:
+            ok = row.after.milestones[-1]
+            result = f'<small class="{"ok" if ok else "sub"}">{m.done if ok else m.waiting}</small>'
+        lines.append(f'<div><b>{esc(game.groups[i].name)}</b>{gain_line(row)}{result}</div>')
+    label = (f'Итог раунда {r+1} <span class="event-label">{icon("event",16)} '
+             f'{ACTIONS[event.action]} {event.change:+d}</span> {club}')
+    return more("Изменения за прошлый раунд и расчёт баллов",
+                f'<div class="cols gains">{"".join(lines)}</div>'+audit(game,hist,r),label,"wide last")
+
+
+def target_bars(g, score):
     goal = GOALS[g.goal]
-    parts = []
-    for stat, cap in ((goal.primary, PRIMARY_CAP), (goal.secondary, SECONDARY_CAP)):
-        counted = min(stats[stat], cap)
-        parts.append(f'<div class="meter s{stat}"><div><span>{STATS[stat]}</span><b>{counted} / {cap}</b></div>'
-                     f'<progress value="{counted}" max="{cap}" aria-label="{STATS[stat]}"></progress></div>')
-    return f'<div class="meters{" compact" if compact else ""}">{"".join(parts)}</div>'
+    bars = []
+    for k, limit in ((goal.primary,PRIMARY_CAP*RATE), (goal.secondary,SECONDARY_CAP*RATE)):
+        n = score.stats[k]
+        text = f'{n} / {limit}' if n < limit else f'{n} {icon("check",16)}'
+        bars.append(f"""<div class="meter s{k}"><span>{icon(k,16)} {STATS[k]}</span>
+        <b title="Цель · {limit}">{text}</b><progress value="{min(n,limit)}" max="{limit}" aria-label="{STATS[k]}"></progress></div>""")
+    other = 3 - goal.primary - goal.secondary
+    return '<div class="meters">' + "".join(bars) + chip(other, score.stats[other]) + '</div>'
 
 
-def condition(card, r):
-    return f"""<div class="condition"><div class="eyebrow">{LAYERS[r]}</div>
-    <h3>{card.title}</h3><p>{card.story}</p>
-    <span class="chip s{card.action}">{icon(card.action,17)}{ACTIONS[card.action]} &nbsp;+{card.amount}</span></div>"""
+def mission_hint(g, r):
+    m = mission(g,r)
+    if not m:
+        return ""
+    return f'<div class="mission"><b>{m.title}</b><span>За ход {chip(m.focus,"+2")}</span></div>'
+
+
+def context(g, i, r, seed, club, score):
+    layer, offer = support(g, i, r, seed)
+    goal = GOALS[g.goal]
+    story = f'<p><b>{offer.title}.</b> {offer.story} Действие «{ACTIONS[offer.action]}» получает +{offer.amount}.</p>'
+    if layer in ("prep","public"):
+        label, note, link = DOCUMENTS[g.place]
+        story += (f'<p><a href="{esc(link)}" target="_blank" rel="noopener noreferrer">{label} {icon("export",14)}</a>. '
+                  f'{note} Размер бонуса условный.</p>')
+    if club:
+        story += '<p>Клуб открыт. «Обмен» дополнительно даёт 1 знание.</p>'
+    story += (f'<p><b>{goal.title}.</b> {goal.note} Каждые 6 баллов дают одно место, до пяти за первый ресурс '
+              'и до четырёх за второй. Третий ресурс помогает выйти на смежную работу.</p>')
+    if r >= FORK:
+        if g.goal == SCIENCE:
+            story += f'<p>Тема работы группы — «{PAPER_TOPICS[g.field]}».</p>'
+        else:
+            story += f'<p>Пример для вашего направления — {FIELDS[g.field].jobs[g.goal].lower()}.</p>'
+        story += ('<p>Для выполнения задачи нужен прирост указанного ресурса минимум на 2 за текущий раунд. '
+                  'Нити от других игроков и событие учитываются. Отдельная задача даёт одно место на пути.</p>')
+        story += stamps(g, score)
+    return story
 
 
 def brief(game):
-    r, hist = len(game.played), game.history()
+    hist = game.history()
+    r = len(hist)
+    top = stage_name(r) if r >= 2 else "Школа · этап " + str(r+1) + " из 2"
+    cards = []
+    club = hist and hist[-1].club_open
+    for i, g in enumerate(game.groups):
+        score = current(hist, i)
+        _, offer = support(g, i, r, game.seed)
+        offer_label = f'{offer.title} <span class="boost">{ACTIONS[offer.action]} +{offer.amount}</span>'
+        cards.append(f"""<section class="panel t{i}">{nameplate(i,g)}
+            <div class="plan">{GOAL_TITLES[g.goal]}</div>
+            {target_bars(g,score)}{mission_hint(g,r)}
+            {more("Условия и цель группы",context(g,i,r,game.seed,club,score),offer_label,"offer")}</section>""")
+    back = (btn("adjust","Изменить группы","outline","back") if r == 0 else
+            btn("refork","Изменить путь","outline","back") if r == FORK else "")
+    return f"""{track(r)}{heading(top,TOPICS[r])}
+        <div class="cols">{"".join(cards)}</div>{last_result(game,hist)}
+        <div class="bar end">{back}{btn("turn","Первый ход · "+esc(game.groups[0].name))}</div>"""
+
+
+def fork(game):
+    hist = game.history()
     cards = []
     for i, g in enumerate(game.groups):
-        now = current(hist, i)
-        offer = support(g, i, r, game.seed)
-        cards.append(f"""<section class="panel t{i}">
-        {nameplate(i, g)}<div class="goal">{GOALS[g.goal].title}</div>
-        {progress(g,now)}{condition(offer,r)}</section>""")
-    extra = btn("adjust","Изменить группы","text",None) if r == 0 else ""
-    if hist and hist[-1].club_open:
-        hint = "Клуб открыт. Каждый «Обмен» дополнительно даёт 1 знание."
-    elif r < 3:
-        hint = "Два «Обмена» в раунде откроют Клуб для всех со следующего хода."
-    else:
-        hint = "Последний раунд. Проверьте, где до цели не хватает одной Нити."
-    return track(r) + title(f"Раунд {r+1} из 4  /  Обсудите вместе", STAGES[r], BRIEFS[r]) + f"""
-        <div class="cols">{"".join(cards)}</div>
-        <div class="foot-actions"><div class="hint">{icon("thread",26)}<span>{hint}</span></div>
-        <div class="bar">{extra}{btn("turn","Ход группы «"+esc(game.groups[0].name)+"»")}</div></div>"""
+        options = "".join(f'<option value="{k}"{" selected" if g.goal==k else ""}>{goal.title}</option>'
+                          for k,goal in enumerate(GOALS) if k != SCIENCE)
+        cards.append(f"""<section class="panel t{i} fork">{nameplate(i,g)}
+            {stats_line(current(hist,i).stats)}
+            <div class="tabs">
+            <label><input type="radio" name="branch{i}" value="job" {"checked" if g.goal!=SCIENCE else ""}><span>Работа</span></label>
+            <label><input type="radio" name="branch{i}" value="phd" {"checked" if g.goal==SCIENCE else ""}><span>Наука · PhD</span></label>
+            </div><div class="work" {"" if g.goal!=SCIENCE else "hidden"}>
+            <label class="control">Профессия<select data-work>{options}</select></label></div>
+            <div class="paper" {"" if g.goal==SCIENCE else "hidden"}><b>Тема исследования</b>{PAPER_TOPICS[g.field]}</div>
+            <input type="hidden" name="path{i}" value="{g.goal}" data-path data-science="{SCIENCE}">
+            {goal_options(g.goal,g.field)}</section>""")
+    return f"""{track(FORK)}{heading("Магистратура завершена","Работа или наука?")}
+        <div class="cols">{"".join(cards)}</div>{last_result(game,hist)}
+        <div class="bar end">{btn("paths","Подтвердить пути")}</div>"""
 
 
 def between(game):
-    r, n = len(game.played), len(game.pending)
-    labels = "".join(f'<span class="seal t{i}">{icon("lock",18) if i < n else badge(i,18)}'
-                     f'{esc(g.name)}</span>' for i, g in enumerate(game.groups))
-    if n == 3:
-        label, detail = "Соберитесь у экрана", "Все три хода закрыты. Теперь можно открыть общее событие и увидеть, как распределились Нити."
-        action = btn("reveal", "Открыть итоги")
-        mark = icon("people",52)
-    else:
-        label = f'Передайте ход группе «{esc(game.groups[n].name)}»'
-        detail = "Предыдущий выбор скрыт. Когда остальные отвернутся, откройте свой ход."
-        action = btn("turn", "Открыть мой ход")
-        mark = badge(n,44)
-    return track(r) + f"""
-    <section class="between"><div class="big-mark">{mark}</div>
-    {title(f"Раунд {r+1}  /  {STAGES[r]}",label,detail)}
-    <div class="seals">{labels}</div>{action}</section>"""
+    i = len(game.pending)
+    reveal = i == 3
+    emblem = icon("people", 46) if reveal else badge(i, 42)
+    title = "Все сделали выбор" if reveal else esc(game.groups[i].name)
+    label = "Общий экран" if reveal else "Передайте устройство · игрок " + str(i+1)
+    action = btn("reveal", "Открыть итог раунда",symbol="event") if reveal else btn("turn","Открыть ход")
+    return f"""{track(len(game.played))}<section class="between"><div>{emblem}</div>
+        {heading(label,title)}{action}</section>"""
 
 
-def turn(game):
-    r, i, hist = len(game.played), len(game.pending), game.history()
+def turn(game, training=False):
+    i, r = len(game.pending), len(game.played)
     g = game.groups[i]
-    offer = support(g, i, r, game.seed)
-    club = hist and hist[-1].club_open
-    options = []
-    for a, story in enumerate(FIELDS[g.field].tasks[r]):
-        bonus = offer.amount if offer.action == a else 0
-        tag = f'<span class="boost">включая бонус +{bonus}</span>' if bonus else ""
-        if club and a == EXCHANGE:
-            tag += '<span class="boost">Клуб · знания +1</span>'
-        options.append(f"""<label class="pick s{a}">
-          <input type="radio" name="action" value="{a}" required>
-          <span class="choice"><span class="opt-title">{icon(a,28)}{ACTIONS[a]}<i></i></span>
-          <span class="story">{story}</span><span class="reward">{STATS[a]} +{2+bonus}</span>{tag}</span>
-          </label>""")
-    recipients = []
+    hist = game.history()
+    score, club = current(hist,i), bool(hist and hist[-1].club_open)
+    _, offer = support(g,i,r,game.seed)
+    moves, recipients = [], []
+    for a, label in enumerate(tasks(g,r)):
+        gain = 2 + (offer.amount if offer.action == a else 0)
+        extra = chip(0,"+1") if club and a == EXCHANGE else ""
+        moves.append(f"""<label class="move s{a}">
+          <input type="radio" required name="action" value="{a}" data-stat="{STATS[a]}">
+          <span class="tile"><span class="move-name">{icon(a,22)} {ACTIONS[a]}<i></i></span>
+          <strong>{label}</strong><span class="chips">{chip(a,"+"+str(gain))}{extra}</span></span></label>""")
     for j, other in enumerate(game.groups):
         if i == j:
             continue
-        recipients.append(f"""
-        <label class="pick t{j} receiver"><input type="radio" name="to" value="{j}" required>
-        <span class="choice"><span class="opt-title">{badge(j,20)}{esc(other.name)}<i></i></span>
-        {progress(other,current(hist,j),True)}</span></label>""")
-    return track(r) + f"""
-        <div class="personal t{i}">{nameplate(i,g)}
-        <div><b>{GOALS[g.goal].title}</b>{progress(g,current(hist,i),True)}</div>
-        <div>{stats_line(current(hist,i))}<small>Все накопленные ресурсы</small></div></div>
-        <div class="move-head">{title(f"Личный ход {i+1} из 3", QUESTIONS[r])}
-        <p class="opportunity"><b>{offer.title}</b><br>{offer.story}</p></div>
-        <fieldset><legend><b>1</b>Выберите действие</legend>
-        <div class="cols">{"".join(options)}</div></fieldset>
-        <fieldset><legend><b>2</b>Кому передать Нить?</legend>
-        <p id="gift" aria-live="polite">Другая группа получит +1 к ресурсу вашего действия. Вы ничего не теряете.</p>
-        <div class="pair">{"".join(recipients)}</div></fieldset>
-        <div class="foot-actions"><p class="hint">{icon("lock")}<span>После подтверждения изменить ход нельзя. Событие откроется после всех ходов.</span></p>
-        {btn("move","Подтвердить ход")}</div>"""
+        need = mission(other,r)
+        priority = (f'<span class="sub">Цель · {STATS[need.focus].lower()}</span>' if need else
+                    f'<span class="sub">{GOAL_TITLES[other.goal]}</span>')
+        recipients.append(f"""<label class="recipient t{j}"><input type="radio" required name="to" value="{j}">
+            <span class="tile">{badge(j)}<b>{esc(other.name)}</b>{priority}<i></i></span></label>""")
+    help_text = (context(g,i,r,game.seed,club,score) +
+                 '<p>Бонусы уже учтены на карточках. Общее событие может изменить сумму на один балл в любую сторону.</p>')
+    thread = ("<p>Нить передаёт другой группе +1 к основному ресурсу выбранного действия. "
+              "Ваши баллы остаются у вас. Две Нити складываются. Если две или три группы выберут «Обмен», "
+              "откроется Клуб. Со следующего раунда каждый «Обмен» добавит 1 знание.</p>")
+    action = "" if training else '<div class="bar end">' + btn("move","Подтвердить ход",symbol="check") + '</div>'
+    return f"""<div class="playing"><div class="turnhead"><div>
+        <div class="kicker">{stage_name(r)} · игрок {i+1} из 3</div>
+        <h1>{esc(g.name)}</h1><div class="sub">{FIELDS[g.field].title} · {GOAL_TITLES[g.goal]}</div>
+        </div>{target_bars(g,score)}</div>{mission_hint(g,r)}
+        {more("Бонусы, задача и правила подсчёта",help_text, "1. Выберите действие","prompt")}
+        <div class="cols choices">{"".join(moves)}</div>
+        {more("Как работает Нить",thread,'2. Кому отправить Нить? <span id="gift" aria-live="polite"></span>',"prompt")}
+        <div class="duo">{"".join(recipients)}</div>
+        {action}</div>"""
 
 
-def sign(n):
-    return f"+{n}" if n > 0 else str(n).replace("-", "−")
+def stamps(g, score):
+    items = []
+    for j,m in enumerate(MISSIONS[g.goal]):
+        if j < len(score.milestones):
+            ok = score.milestones[j]
+            word = (m.done if ok else m.waiting)
+            mark = "✓" if ok else "–"
+        else:
+            mark, word = "·", f"{STATS[m.focus]} +{REQUIRED_GAIN}"
+        items.append(f'<li><b>{mark} {m.title}</b><span>{word}</span></li>')
+    return '<ul class="stamps">' + "".join(items) + '</ul>'
 
 
-def event_line(r, seed, stage):
-    card = surprise(r, seed)
-    if stage.club_before:
-        club = "Клуб действовал. За каждый «Обмен» начислено ещё 1 знание."
-    elif r == 3:
-        club = "Ходы завершены. Новых раундов для Клуба уже нет."
-    elif stage.club_open:
-        club = "Открылся Клуб! Со следующего раунда «Обмен» даёт ещё 1 знание всем, кто его выберет."
-    else:
-        club = "Клуб пока закрыт. Чтобы он открылся, нужны хотя бы два «Обмена» в одном раунде."
-    affected = sum(row.move.action == card.action for row in stage.rows)
-    who = f"Затронуто групп — {affected}." if affected else "Никто не выбрал это действие."
-    return f"""<div class="event-box">{icon("event",34)}
-        <div><h3>{card.text}</h3>
-        <p>Только для действия «{ACTIONS[card.action]}» · {STATS[card.action].lower()} {sign(card.change)}. {who}</p></div>
-        </div><p class="club">{icon("thread",23)}{club}</p>"""
-
-
-def round_cards(game, stage, r):
-    cards = []
-    for i, (g, row) in enumerate(zip(game.groups, stage.rows)):
-        a, j = row.move
-        log = "".join(f'<li><span>{esc(item.reason)}</span><b class="s{item.stat}">'
-                      f'{STATS[item.stat]} {sign(item.amount)}</b></li>' for item in row.entries)
-        card = support(g, i, r, game.seed)
-        missed = "" if a == card.action else f'<p class="muted">Бонус «{card.title}» давало действие «{ACTIONS[card.action]}».</p>'
-        now = outcome(g, row.after).on_goal
-        then = outcome(g, row.before).on_goal
-        cards.append(f"""<section class="panel t{i} ledger">
-            {nameplate(i,g)}
-            <p class="task">{FIELDS[g.field].tasks[r][a]}</p>
-            <p class="thread">{icon("thread")}Нить группе «{esc(game.groups[j].name)}» · {STATS[a].lower()} +1</p>
-            <ul class="ledger-list">{log}</ul>{missed}
-            <div class="sum">{stats_line(row.after)}
-            <div class="line"><strong>К цели</strong><b>{then} → {now} из 12</b></div></div></section>""")
-    return f'<div class="cols">{"".join(cards)}</div>'
-
-
-def report(game):
-    r = len(game.played) - 1
-    stage = game.history()[-1]
-    command = "К финалу" if r == 3 else f"Дальше · {STAGES[r+1]}"
-    return (track(r) + title(f"Раунд {r+1} из 4  /  Результаты", STAGES[r])
-            + event_line(r,game.seed,stage) + round_cards(game,stage,r)
-            + f'<div class="foot-actions"><p class="hint">Внизу карточек показаны накопленные ресурсы и продвижение к цели.</p>{btn("next",command)}</div>')
-
-
-def people(out):
-    def one(j):
-        kind = "hit" if j < out.on_goal else "alt" if j < out.on_goal + out.related else "open"
-        return f'<span class="{kind}"><svg viewBox="0 0 18 29"><circle cx="9" cy="5.5" r="4.3"/><path d="M2 28V18a7 7 0 1 1 14 0v10Z"/></svg></span>'
-    return '<div class="people" aria-hidden="true">' + "".join(one(j) for j in range(SIZE)) + '</div>'
-
-
-def explanation(g, stats, out):
+def outcome_card(game, hist, i):
+    g = game.groups[i]
+    score = current(hist,i)
     goal = GOALS[g.goal]
-    a, b = goal.primary, goal.secondary
-    remaining = 3 - a - b
-    main, extra = min(stats[a], PRIMARY_CAP), min(stats[b], SECONDARY_CAP)
-    text = (f'За ресурс «{STATS[a]}» группа получила {main} из {PRIMARY_CAP}, '
-            f'за «{STATS[b]}» ещё {extra} из {SECONDARY_CAP}.')
-    if out.on_goal < TARGET:
-        gap = TARGET - out.on_goal
-        need = []
-        for k, cap in ((a,PRIMARY_CAP),(b,SECONDARY_CAP)):
-            if stats[k] < cap:
-                need.append(f'{STATS[k].lower()} +{min(gap,cap-stats[k])}')
-                gap -= min(gap,cap-stats[k])
-            if not gap:
-                break
-        text += " Один способ достичь девяти — " + " и ".join(need) + "."
-    elif out.on_goal == SIZE:
-        text += " Оба ресурса достигли предела. Вся группа на выбранном пути."
-    else:
-        text += f" Порог в {TARGET} достигнут."
-    if out.on_goal < SIZE:
-        text += f" Для смежной работы учтён ресурс «{STATS[remaining]}» ({stats[remaining]})."
-    return text
+    result = outcome(g,score)
+    yes, side, wait = result
+    a,b,c = credits(g,score)
+    reached = yes >= TARGET
+    status = "Цель достигнута" if reached else f"До цели · {TARGET-yes}"
+    badge_class = "ok" if reached else "sub"
+    line = FIELDS[g.field].jobs[g.goal]
+    if g.goal == SCIENCE:
+        line = "Защита PhD состоялась" if c == 3 else "Исследование продолжается"
+    dots = "".join(f'<i class="{kind}"></i>'*count for kind,count in zip(("chosen","side","pending"),result))
+    job = f'<p>Пример работы по направлению — {line.lower()}.</p>'
+    if g.goal == SCIENCE:
+        job = (f'<p><b>Тема работы</b> — «{PAPER_TOPICS[g.field]}». {line}. '
+               'Три выполненные задачи означают защиту проекта группы. Число участников научного пути '
+               'включает тех, кто ещё работает над исследованием.</p>')
+    first, second = goal.primary, goal.secondary
+    third = 3 - first - second
+    initial = game.initial[i].goal
+    plan = f'<p>Первоначальный план — {GOAL_TITLES[initial].lower()}.</p>' if initial != g.goal else ""
+    breakdown = f"""{plan}{job}{stamps(g, score)}
+        <p><b>На выбранном пути · {a} + {b} + {c} = {yes}</b></p>
+        <ul class="ledger"><li>{STATS[first]} · {score.stats[first]} <b>{a} из {PRIMARY_CAP}</b></li>
+        <li>{STATS[second]} · {score.stats[second]} <b>{b} из {SECONDARY_CAP}</b></li>
+        <li>Задачи <b>{c} из 3</b></li></ul>
+        <p>Каждые {RATE} баллов дают одно место до указанного предела.
+        На смежную занятость влияет третий ресурс «{STATS[third]}». Накоплено баллов — {score.stats[third]}.
+        Таких выпускников в этой группе — {side}. Продолжают поиск — {wait}.</p>"""
+    return f"""<section class="panel t{i} graduate">{nameplate(i,g)}
+        <div class="plan">{goal.title}</div>
+        <div class="out-count"><strong>{yes}<small> / {SIZE}</small></strong><b class="{badge_class}">{status}</b></div>
+        <div class="dotplot" aria-hidden="true">{dots}</div>
+        <div class="legend"><span>На пути <b>{yes}</b></span><span>Смежно <b>{side}</b></span><span>Поиск <b>{wait}</b></span></div>
+        <div class="result-title">{line}</div>{more("Как сложился результат",breakdown,f"Задачи · {c} из 3","offer")}</section>"""
 
 
-def final_card(i, g, values):
-    out = outcome(g, values)
-    ok = out.on_goal >= TARGET
-    state = "Цель достигнута" if ok else f"До цели ещё {TARGET-out.on_goal}"
-    return f"""<section class="panel t{i} finish">
-        {nameplate(i,g)}
-        <p class="goal">{GOALS[g.goal].title}</p>
-        <div class="line"><div class="big">{out.on_goal}<small> / 12</small></div>
-        <b class="status {"won" if ok else ""}">{state}</b></div>
-        {people(out)}
-        <ul class="distribution">
-        <li><span><i class="hit"></i>На выбранном пути</span><strong>{out.on_goal}</strong></li>
-        <li><span><i class="alt"></i>Смежная работа</span><strong>{out.related}</strong></li>
-        <li><span><i class="open"></i>Продолжают поиск</span><strong>{out.searching}</strong></li>
-        </ul>
-        <p class="example-job">Пример по профилю<br><b>{FIELDS[g.field].jobs[g.goal]}</b></p>
-        {stats_line(values)}<p class="why">{explanation(g,values,out)}</p>
-    </section>"""
+def table(groups, rows, first, signed=False):
+    names = "".join(f'<th scope="col">{esc(g.name)}</th>' for g in groups)
+    cells = []
+    for label, totals in rows:
+        counts = "".join(f'<td>{x:+d}</td>' if signed and x else f"<td>{x}</td>" for x in totals)
+        cells.append(f'<tr><th scope="row">{label}</th>{counts}</tr>')
+    return f"""<div class="table-wrap"><table><thead><tr><th scope="col">{first}</th>{names}</tr></thead>
+    <tbody>{"".join(cells)}</tbody></table></div>"""
 
 
-def grid_table(groups, rows, highlight=False):
-    heads = "".join(f'<th class="t{i}" scope="col">{esc(g.name)}</th>' for i,g in enumerate(groups))
-    values = []
-    for k, (label, scores) in enumerate(rows):
-        cols = []
-        for i, score in enumerate(scores):
-            if highlight:
-                chosen = groups[i].place == k
-                css = "actual" if chosen else ""
-                cell = str(score) + (" •" if chosen else "")
-            else:
-                css = "positive" if score > 0 else "negative" if score < 0 else ""
-                cell = sign(score)
-            cols.append(f'<td class="{css}">{cell}</td>')
-        values.append(f'<tr><th scope="row">{label}</th>{"".join(cols)}</tr>')
-    return f'<div class="table-wrap"><table><thead><tr><th scope="col">{"Локация" if highlight else "Фактор"}</th>{heads}</tr></thead><tbody>{"".join(values)}</tbody></table></div>'
-
-
-def tables(game):
-    effects, places = compare(game.groups,game.seed,game.played)
-    labels = [("Школьное окружение",effects["school"]), ("Подготовка",effects["prep"]),
-              ("Господдержка",effects["public"]), ("Рынок труда",effects["market"]),
-              ("Нити и Клуб",effects["network"]), ("События",effects["event"])]
-    return f"""
-    <section class="analysis"><h2>Что изменило результат?</h2>
-    <p>Для каждого фактора игра повторила партию без него. В таблице показана разница в числе выпускников на выбранном пути.
-    Например, +2 означает, что без этого фактора до цели дошли бы на два человека меньше.</p>
-    {grid_table(game.groups,labels)}
-    <p class="muted">Ноль возможен, если бонус не сработал, помог смежной работе или ресурс уже достиг предела. Разницы нельзя складывать, поскольку эффекты пересекаются.</p></section>
-    <section class="analysis"><h2>А если сменить локацию?</h2>
-    <p>Сохраняем те же цели, действия, Нити и случайные события. Заменяем только подготовку и программу поддержки во втором и третьем раундах.
-    Точка отмечает фактический выбор группы. В ячейках указано число выпускников из 12 на выбранном пути.</p>
-    {grid_table(game.groups,list(zip(PLACES,places)),True)}
-    <p class="muted">Для каждого места выбран один учебный сюжет. Сравнение показывает, каким решениям подошли его условия. Делать выводы об уровне стран по этим числам нельзя.</p></section>"""
+def analysis_panels(game,hist):
+    changes, places = compare(game.groups,game.seed,game.played)
+    actual = tuple(outcome(g,current(hist,i)).on_goal for i,g in enumerate(game.groups))
+    factors = f"""<p>В каждой строке игра отключила один фактор, сохранив ваши решения.
+        Число показывает разницу между исходным результатом и результатом без этого фактора.
+        Например, +1 означает, что с ним на выбранном пути оказался ещё один человек.</p>
+        {table(game.groups,changes,"Фактор",True)}
+        <p>Каждый вариант рассчитан отдельно. Эффекты пересекаются, поэтому их нельзя складывать.
+        Ноль возможен и при изменении баллов, если новый порог не пройден.</p>"""
+    locations = f"""<p>Строка показывает, сколько человек в каждой группе вышли бы на выбранный путь при других
+        условиях поступления и поддержки. Направления, решения, Нити и код партии сохранены.</p>
+        {table(game.groups,[("Ваша партия",actual),*zip(PLACES,places)],"Локация")}
+        <p>Для локации выбран один пример программы. {NOTE}</p>"""
+    story = "".join(more(f"Разбор раунда {r+1}",audit(game,hist,r),f"{r+1:02d} · {stage_name(r)}","wide")
+                    for r in range(len(hist)))
+    return (more("Оценить влияние отдельных факторов",factors,"Что повлияло на результат","wide") +
+            more("Пересчитать те же решения с другими программами",locations,"Если сменить локацию","wide") +
+            more("Открыть решения, начисления и события",story,f"Журнал · {len(hist)} раундов","wide"))
 
 
 def final(game, standalone=False):
     hist = game.history()
-    results = [current(hist,i) for i in range(3)]
-    groups = game.groups
-    counts = [outcome(g,results[i]).on_goal for i,g in enumerate(groups)]
-    achieved = sum(n >= TARGET for n in counts)
-    headline = "Общая победа!" if achieved == 3 else "Итоги выпуска"
-    panel = title(f"Финал  /  Код партии {game.seed}",headline)
-    panel += f"""<div class="banner"><strong>{sum(counts)} из 36</strong><span>Столько выпускников вышло на выбранный путь.
-        Групп с результатом не ниже {TARGET} из {SIZE} — <b>{achieved} из 3</b>.</span></div>"""
-    actions = "" if standalone else f"""<div class="bar result-links">
-        <a class="btn primary" href="/report" download>{icon("download")} Скачать отчёт</a>
-        {btn("again","Те же условия","outline","again")}
-        {btn("edit","Изменить группы и код","outline",None)}</div>"""
-    panel += actions + '<div class="cols">' + "".join(final_card(i,g,results[i]) for i,g in enumerate(groups)) + '</div>'
-    panel += tables(game)
-    panel += '<section class="journal"><h2>Все четыре раунда</h2>'
-    for r, stage in enumerate(hist):
-        caption = f'{r+1}. {STAGES[r]}'
-        inner = event_line(r,game.seed,stage)+round_cards(game,stage,r)
-        if standalone:
-            panel += f'<section class="print-round"><h3>{caption}</h3>{inner}</section>'
-        else:
-            panel += f'<details><summary>{caption}</summary>{inner}</details>'
-    return panel + '</section>'
+    results = [outcome(g,current(hist,i)).on_goal for i,g in enumerate(game.groups)]
+    title = "Общая победа" if min(results) >= TARGET else "Итоги выпуска"
+    count = sum(x >= TARGET for x in results)
+    top = heading(f"Цель 9 из 12 · справились {count} из 3 групп",title)
+    cards = "".join(outcome_card(game,hist,i) for i in range(3))
+    total = f'<div class="total"><b>{sum(results)} из {SIZE*3}</b>на выбранном пути</div>'
+    actions = ""
+    if not standalone:
+        actions = f"""<div class="bar final-actions">
+            <a class="btn primary" href="/report" download>Скачать отчёт {icon("download")}</a>
+            {btn("from_fork","Переиграть с выбора пути","outline","again")}
+            {btn("again","С первого раунда","text","again")}
+            {btn("edit","Изменить группы","text","people")}</div>"""
+    return f"""<div class="finish-head">{top}{total}</div><div class="cols">{cards}</div>
+        {last_result(game,hist)}{analysis_panels(game,hist)}{actions}"""
+
+
+def try_science(game):
+    """Шесть вариантов одного хода, заранее рассчитанных движком партии."""
+    i, r = 1, FORK + 1
+    g = game.groups[i]
+    m = mission(g,r)
+    sample = replace(game,phase="turn",played=game.played[:r],pending=game.played[r][:i])
+    options = []
+    for a in range(3):
+        for j in (0,2):
+            batch = list(game.played[r])
+            batch[i] = Move(a,j)
+            moves = sample.played + (tuple(batch),)
+            hist = simulate(game.groups,game.seed,moves)
+            row = hist[r].rows[i]
+            earned = delta(row)[m.focus]
+            ok = row.after.milestones[-1]
+            name = esc(game.groups[j].name)
+            summary = m.done if ok else m.waiting
+            info = f"""<p>Для статьи нужно получить за ход хотя бы +2 к опыту. Два других игрока уже
+                выбрали действия. Ниже видно, как ваш выбор изменил общий результат раунда.
+                При смене карточки расчёт обновится.</p>{audit(game,hist,r)}"""
+            options.append(f"""<div class="scenario a{a}t{j}" role="status">
+                <div class="try-result"><h3>{summary}</h3>
+                <div class="chips">{chip(m.focus,f"{earned:+d}")} <b>Нить → {name}</b> {chip(a,"+1")}</div></div>
+                {more("Посмотреть начисления", info, "Как получился результат", "wide")}</div>""")
+    return f"""<div class="try">{turn(sample,True)}
+        <div class="try-bottom">{"".join(options)}</div></div>
+        {more("Посмотреть полный пример без изменений",final(game,standalone=True),
+              "Исходная партия · итоги 17 раундов","wide")}"""
 
 
 def document(game, css, demo=False):
-    subtitle = "Пример партии" if demo else "Отчёт о партии"
-    # В загружаемом отчёте используются шрифты устройства, все стили находятся внутри.
+    label = "Пробный ход · раунд 16" if demo else "Деморежим" if game.demo else "Итоги партии"
+    if game.demo:
+        label += " · первые 14 раундов заданы"
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>СВЯЗАНО · {subtitle} {game.seed}</title><style>{css}</style></head>
-    <body class="printable"><div class="wrap"><header><div class="brand">{LOGO}СВЯЗАНО</div>
-    <strong>{subtitle}</strong></header>
-    <main>{final(game, True)}
-    <section class="analysis"><h2>Правила игры</h2>{instructions()}</section>
-    <section class="analysis"><h2>Научная основа</h2>{sources()}</section></main>
-    <footer>{NOTE}</footer></div></body></html>"""
+    <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">
+    <title>СВЯЗАНО 2.0 · {label} · {game.seed}</title><style>{css}</style></head>
+    <body><div class="wrap report"><header><div class="brand">{LOGO}СВЯЗАНО</div>
+    <b>{label} · код {game.seed}</b></header>
+    <main>{try_science(game) if demo else final(game,standalone=True)}
+    {more("Открыть правила и формулы",instructions(),"Правила и расчёт","wide")}
+    {more("Открыть пояснения и ссылки",sources(),"Научная основа и ограничения","wide")}
+    <footer>Основы российской государственности · учебная модель · версия 2.0</footer></main>
+    </div></body></html>"""
 
 
-def render(game, ticket, error=""):
-    pages = {"home": home, "setup": setup, "brief": brief, "pass": between,
-             "turn": turn, "reveal": between, "report": report, "final": final}
-    return shell(pages[game.phase](game), game, ticket, error)
+def render(game,ticket,error=""):
+    view = {"home": home, "setup": setup, "brief": brief, "fork": fork,
+            "pass": between, "turn": turn, "reveal": between, "final": final}[game.phase]
+    return shell(view(game),game,ticket,error)
 

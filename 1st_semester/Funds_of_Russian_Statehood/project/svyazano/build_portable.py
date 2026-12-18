@@ -7,7 +7,7 @@ import sys
 from main import ASSET_TYPES, asset
 
 HERE = Path(__file__).resolve().parent
-MODULES = ("content", "engine", "game", "views", "main")
+MODULES = ("content", "program", "engine", "game", "views", "main")
 
 
 def source(name):
@@ -25,7 +25,7 @@ def build(path):
     if path.resolve() in {(HERE / f"{name}.py").resolve() for name in (*MODULES, "build_portable")}:
         raise ValueError("Укажите другой путь для сборки.")
     pieces = ["# -*- coding: utf-8 -*-",
-              "# СВЯЗАНО 1.0 · Python 3.9+ · Для запуска откройте этот файл в Python.",
+              "# СВЯЗАНО 2.0 · Python 3.9+ · Для запуска откройте этот файл в Python.",
               "# Исходный код расположен до раздела EMBEDDED с графикой и шрифтами."]
     for name in MODULES:
         pieces.extend(["", "# " + name + ".py", source(name)])
@@ -45,5 +45,5 @@ def build(path):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "Svyazano.py")
+    build(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "Svyazano2.py")
 
